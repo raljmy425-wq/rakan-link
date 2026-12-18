@@ -1,0 +1,256 @@
+
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#101827">
+<title>راكان رابط</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#0b1220;color:#fff;font-family:Arial,sans-serif}
+header{padding:20px;background:#172338;text-align:center;color:#42d6a0;font-size:25px;font-weight:bold}
+main{max-width:650px;margin:25px auto;padding:15px}
+.card{background:#172338;border:1px solid #30415a;border-radius:16px;padding:20px;margin-bottom:15px}
+h2{margin-top:0}
+input,button{width:100%;padding:14px;margin:7px 0;border:0;border-radius:10px;font-size:16px}
+input{background:#25364d;color:white}
+button{background:#42d6a0;color:#071b16;font-weight:bold}
+button.secondary{background:#354761;color:white}
+button:disabled{opacity:.5}
+.hidden{display:none}
+.item{background:#25364d;padding:13px;border-radius:10px;margin:9px 0}
+.error{color:#ff8585}
+.muted{color:#aab8ca;font-size:14px}
+#messages{max-height:350px;overflow:auto}
+.message{background:#25364d;padding:12px;margin:8px 0;border-radius:10px;overflow-wrap:anywhere}
+a{color:#65e4b4;direction:ltr}
+.row{display:flex;gap:8px}
+.row>*{flex:1;min-width:0}
+</style>
+</head>
+<body>
+<header>راكان رابط</header>
+<main>
+<section id="login" class="card">
+<h2>تسجيل الدخول</h2>
+<p class="muted">ادخل باسمك ورمز العائلة</p>
+<input id="username" placeholder="اسم المستخدم" maxlength="24">
+<input id="familyCode" type="password" placeholder="رمز العائلة">
+<button onclick="login()">دخول</button>
+<p id="loginError" class="error"></p>
+</section>
+
+<section id="app" class="hidden">
+<div class="card">
+<h2>أهلاً <span id="myName"></span></h2>
+<input id="search" placeholder="ابحث عن مستخدم">
+<div id="results"></div>
+</div>
+
+<div class="card">
+<h2>طلبات المحادثة</h2>
+<div id="requests"></div>
+</div>
+
+<div class="card">
+<h2>محادثاتي</h2>
+<div id="conversations"></div>
+</div>
+
+<div id="chat" class="card hidden">
+<h2 id="chatName">المحادثة</h2>
+<div id="messages"></div>
+<div class="row">
+<input id="message" placeholder="ضع الرابط هنا">
+<button onclick="sendMessage()">إرسال</button>
+</div>
+</div>
+
+<div class="card">
+<button class="secondary" onclick="logout()">تسجيل الخروج</button>
+</div>
+</section>
+</main>
+
+<script src="/socket.io/socket.io.js"></script>
+<script>
+const $=id=>document.getElementById(id);
+let me=null,active=null,socket=null;
+
+async function api(path,options={}){
+ const response=await fetch('/api'+path,{
+  credentials:'same-origin',
+  headers:{'Content-Type':'application/json'},
+  ...options
+ });
+ const data=await response.json();
+ if(!response.ok)throw new Error(data.error||'حدث خطأ');
+ return data;
+}
+
+function escapeHTML(value){
+ return String(value).replace(/[&<>"']/g,c=>({
+ '&':'&amp;','<':'&lt;','>':'&gt;',
+ '"':'&quot;',"'":'&#39;'
+ }[c]));
+}
+
+async function login(){
+ $('loginError').textContent='';
+ try{
+  const data=await api('/login',{
+   method:'POST',
+   body:JSON.stringify({
+    username:$('username').value,
+    familyCode:$('familyCode').value
+   })
+  });
+  await enter(data.user);
+ }catch(e){
+  $('loginError').textContent=e.message;
+ }
+}
+
+async function enter(user){
+ me=user;
+ $('login').classList.add('hidden');
+ $('app').classList.remove('hidden');
+ $('myName').textContent=user.username;
+ socket=io();
+ socket.on('message',m=>{
+  if(active && Number(m.conversationId||m.conversation_id)===Number(active.id))
+   addMessage(m);
+ });
+ await refresh();
+}
+
+async function refresh(){
+ await loadRequests();
+ await loadConversations();
+}
+
+async function loadRequests(){
+ const data=await api('/requests');
+ $('requests').innerHTML='';
+ if(!data.incoming.length&&!data.outgoing.length){
+  $('requests').textContent='لا توجد طلبات حالياً';
+ }
+ data.incoming.forEach(r=>{
+  const box=document.createElement('div');
+  box.className='item';
+  box.innerHTML=`${escapeHTML(r.fromName)}
+  <button onclick="respond(${r.id},'accept')">قبول</button>
+  <button class="secondary" onclick="respond(${r.id},'reject')">رفض</button>`;
+  $('requests').append(box);
+ });
+ data.outgoing.forEach(r=>{
+  const box=document.createElement('div');
+  box.className='item';
+  box.textContent='طلب مرسل إلى '+r.toName;
+  $('requests').append(box);
+ });
+}
+
+async function respond(id,action){
+ try{
+  await api('/requests/'+id+'/respond',{
+   method:'POST',body:JSON.stringify({action})
+  });
+  await refresh();
+ }catch(e){alert(e.message)}
+}
+
+async function loadConversations(){
+ const data=await api('/conversations');
+ $('conversations').innerHTML='';
+ if(!data.conversations.length){
+  $('conversations').textContent='لا توجد محادثات بعد';
+ }
+ data.conversations.forEach(c=>{
+  const b=document.createElement('button');
+  b.textContent=c.otherName;
+  b.onclick=()=>openChat(c);
+  $('conversations').append(b);
+ });
+}
+
+async function openChat(c){
+ active=c;
+ $('chat').classList.remove('hidden');
+ $('chatName').textContent='محادثة مع '+c.otherName;
+ $('messages').innerHTML='';
+ socket.emit('joinConversation',c.id);
+ const data=await api('/conversations/'+c.id+'/messages');
+ data.messages.forEach(addMessage);
+}
+
+function addMessage(m){
+ const box=document.createElement('div');
+ box.className='message';
+ const name=document.createElement('b');
+ name.textContent=(m.senderName||'مستخدم')+' ';
+ const link=document.createElement('a');
+ link.href=m.url;
+ link.target='_blank';
+ link.rel='noopener noreferrer';
+ link.textContent=m.url;
+ box.append(name,link);
+ $('messages').append(box);
+ $('messages').scrollTop=$('messages').scrollHeight;
+}
+
+async function sendMessage(){
+ if(!active)return;
+ try{
+  await api('/conversations/'+active.id+'/messages',{
+   method:'POST',
+   body:JSON.stringify({text:$('message').value})
+  });
+  $('message').value='';
+ }catch(e){alert(e.message)}
+}
+
+$('search').addEventListener('input',async()=>{
+ const q=$('search').value.trim();
+ $('results').innerHTML='';
+ if(!q)return;
+ try{
+  const data=await api('/users?q='+encodeURIComponent(q));
+  data.users.forEach(u=>{
+   const box=document.createElement('div');
+   box.className='item';
+   const name=document.createElement('span');
+   name.textContent=u.username;
+   const button=document.createElement('button');
+   button.textContent='إرسال طلب محادثة';
+   button.onclick=async()=>{
+    try{
+     await api('/requests',{
+      method:'POST',
+      body:JSON.stringify({userId:u.id})
+     });
+     alert('تم إرسال الطلب');
+     await loadRequests();
+    }catch(e){alert(e.message)}
+   };
+   box.append(name,button);
+   $('results').append(box);
+  });
+ }catch(e){$('results').textContent=e.message}
+});
+
+async function logout(){
+ await api('/logout',{method:'POST'});
+ location.reload();
+}
+
+(async()=>{
+ try{
+  const data=await api('/me');
+  if(data.user)await enter(data.user);
+ }catch(e){}
+})();
+</script>
+</body>
+</html>
