@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#101827"><title>راكان رابط</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#0b1220;color:#f4f7fb;font-family:system-ui,-apple-system,"Segoe UI",sans-serif}
+main{max-width:760px;margin:auto;min-height:100dvh;padding:16px 12px}
+header{display:flex;align-items:center;gap:12px;padding:8px 3px 18px}.logo{width:45px;height:45px;border-radius:15px;background:#39c6a2;color:#08251f;display:grid;place-items:center;font-size:25px;font-weight:900}
+h1{font-size:21px;margin:0}header p,.muted{font-size:13px;color:#9aabc3;line-height:1.7}
+.card{background:#121d30;border:1px solid #26364f;border-radius:18px;padding:16px;margin-bottom:12px}
+input{background:#0b1424;color:white;border:1px solid #31445f;border-radius:12px;padding:12px;font:inherit;width:100%;min-width:0}
+button{background:#39c6a2;color:#08251f;border:0;border-radius:12px;padding:11px 14px;font:inherit;font-weight:700;cursor:pointer}
+button.secondary{background:#263a55;color:white}button:disabled{opacity:.55}
+.row{display:flex;gap:8px}.row input{flex:1}label{display:block;font-size:14px;margin:0 0 7px}
+.person{display:flex;justify-content:space-between;align-items:center;gap:8px;background:#0c1729;border:1px solid #26364f;padding:10px;border-radius:12px;margin-top:8px}
+#app{display:none}#conversation{display:none}#messages{display:flex;flex-direction:column;gap:8px;max-height:45vh;overflow:auto;margin:12px 0}
+.msg{background:#1b2b42;padding:10px 12px;border-radius:12px;overflow-wrap:anywhere}.msg small{display:block;color:#a5b5c9;font-size:11px;margin-bottom:5px}.msg a{color:#70e6c6;word-break:break-all}
+#status{min-height:22px;color:#a5b5c9;font-size:12px;margin-top:8px}.sectionTitle{margin:0 0 8px;font-size:16px}
+@media(max-width:520px){.row{flex-direction:column}.row button{width:100%}}
+</style></head><body><main>
+<header><div class="logo">↗</div><div><h1>راكان رابط</h1><p>محادثات خاصة للروابط فقط</p></div></header>
+<section id="login" class="card">
+<h2 style="margin:0 0 8px">تسجيل الدخول</h2><p class="muted">اكتب اسم المستخدم ورمز العائلة.</p>
+<label>اسم المستخدم</label><input id="name" maxlength="24" placeholder="مثال: راكان">
+<label style="margin-top:10px">رمز العائلة</label><input id="code" type="password" placeholder="رمز الدعوة">
+<button id="enter" style="width:100%;margin-top:12px">دخول</button><div id="loginStatus" class="muted"></div>
+<p class="muted">الدخول بالاسم ورمز العائلة فقط. لا تستخدم اسماً لا يخصك.</p></section>
+<section id="app">
+<div class="card"><div class="row"><strong id="who" style="flex:1"></strong><button id="logout" class="secondary">خروج</button></div></div>
+<div class="card"><h3 class="sectionTitle">ابحث عن شخص</h3><div class="row"><input id="search" placeholder="اكتب اسم المستخدم"><button id="searchBtn">بحث</button></div><div id="results"></div></div>
+<div class="card"><h3 class="sectionTitle">طلبات المحادثة</h3><div id="requests" class="muted">لا توجد طلبات.</div></div>
+<div class="card"><h3 class="sectionTitle">محادثاتي</h3><div id="contacts" class="muted">لا توجد محادثات.</div></div>
+<div id="conversation" class="card"><div class="row"><strong id="chatTitle" style="flex:1"></strong><button id="closeChat" class="secondary">إغلاق</button></div><div id="messages"></div><div class="row"><input id="message" placeholder="اكتب كلاماً مع رابط أو الصق الرابط"><button id="send">إرسال</button></div></div>
+<div id="status"></div></section>
+<p class="muted" style="text-align:center">Rakan Link</p></main>
+<script src="/socket.io/socket.io.js"></script>
+<script>
+const $=id=>document.getElementById(id), socket=io();
+let me=null, peer=null, users=[], requests=[];
+const codeKey='rakanLinkFamilyCode', userKey='rakanLinkUser';
+$('code').value=sessionStorage.getItem(codeKey)||'';
+async function api(path,opts={}) {
+ const res=await fetch('/api'+path,{...opts,headers:{'Content-Type':'application/json','x-family-code':$('code').value.trim(),...(opts.headers||{})}});
+ const data=await res.json().catch(()=>({}));
+ if(!res.ok) throw new Error(data.error||'حدث خطأ في الاتصال بالخادم.');
+ return data;
+}
+function el(tag,cls,txt){const n=document.createElement(tag);if(cls)n.className=cls;if(txt!==undefined)n.textContent=txt;return n}
+function linkMessage(m){const box=el('div','msg'),small=el('small','',`${m.sender||'مستخدم'} · ${new Date(m.created_at).toLocaleString('ar-SA')}`),a=el('a','',m.url);a.href=m.url;a.target='_blank';a.rel='noopener noreferrer';box.append(small,a);$('messages').append(box);$('messages').scrollTop=$('messages').scrollHeight}
+async function enter(){
+ try{
+  const name=$('name').value.trim(); if(!name)throw Error('اكتب اسم المستخدم.');
+  const code=$('code').value.trim(); if(!code)throw Error('اكتب رمز العائلة.');
+  sessionStorage.setItem(codeKey,code);
+  me=await api('/join',{method:'POST',body:JSON.stringify({name})});
+  sessionStorage.setItem(userKey,JSON.stringify(me));
+  socket.emit('identify',me.id);
+  $('login').style.display='none';$('app').style.display='block';$('who').textContent='مسجل باسم: '+me.name;
+  await refresh();
+ }catch(e){$('loginStatus').textContent=e.message}
+}
+$('enter').onclick=enter;$('name').addEventListener('keydown',e=>{if(e.key==='Enter')enter()});
+async function search(){
+ const q=$('search').value.trim();$('results').innerHTML='';
+ if(!q){$('results').textContent='اكتب اسماً للبحث.';return}
+ try{
+  const found=await api('/users?q='+encodeURIComponent(q)+'&me='+me.id);
+  if(!found.length){$('results').textContent='لم يتم العثور على مستخدم بهذا الاسم.';return}
+  found.forEach(u=>{
+   const row=el('div','person'),label=el('span','',u.name),btn=el('button','','طلب محادثة');
+   const r=requests.find(x=>(x.from_id===me.id&&x.to_id===u.id)||(x.from_id===u.id&&x.to_id===me.id));
+   const accepted=r?.state==='accepted', pending=r?.state==='pending';
+   if(accepted){btn.textContent='فتح المحادثة';btn.onclick=()=>openChat(u)}
+   else if(pending){btn.textContent=r.from_id===me.id?'بانتظار القبول':'اقبل الطلب في قسم الطلبات';btn.disabled=true}
+   else btn.onclick=async()=>{try{await api('/requests',{method:'POST',body:JSON.stringify({from:me.id,to:u.id})});$('status').textContent='تم إرسال طلب المحادثة.';await refresh();search()}catch(e){$('status').textContent=e.message}};
+   row.append(label,btn);$('results').append(row);
+  });
+ }catch(e){$('results').textContent=e.message}
+}
+$('searchBtn').onclick=search;$('search').addEventListener('keydown',e=>{if(e.key==='Enter')search()});
+async function refresh(){
+ requests=await api('/requests/'+me.id);
+ $('requests').innerHTML='';$('contacts').innerHTML='';
+ const incoming=requests.filter(r=>r.to_id===me.id&&r.state==='pending');
+ const outgoing=requests.filter(r=>r.from_id===me.id&&r.state==='pending');
+ if(!incoming.length&&!outgoing.length)$('requests').textContent='لا توجد طلبات.';
+ incoming.forEach(r=>{const row=el('div','person'),label=el('span','',r.from_name+' أرسل طلب محادثة'),btn=el('button','','قبول');btn.onclick=async()=>{try{await api('/requests/'+r.id+'/accept',{method:'POST',body:JSON.stringify({user:me.id})});await refresh()}catch(e){$('status').textContent=e.message}};row.append(label,btn);$('requests').append(row)});
+ outgoing.forEach(r=>$('requests').append(el('div','person','طلب مرسل إلى '+r.to_name+' · بانتظار القبول')));
+ const friends=requests.filter(r=>r.state==='accepted').map(r=>({id:r.from_id===me.id?r.to_id:r.from_id,name:r.from_id===me.id?r.to_name:r.from_name}));
+ const unique=[...new Map(friends.map(x=>[x.id,x])).values()];
+ if(!unique.length)$('contacts').textContent='لا توجد محادثات بعد.';
+ unique.forEach(u=>{const row=el('div','person'),label=el('span','',u.name),btn=el('button','','فتح المحادثة');btn.onclick=()=>openChat(u);row.append(label,btn);$('contacts').append(row)});
+}
+async function openChat(u){peer=u;$('conversation').style.display='block';$('chatTitle').textContent='محادثة مع '+u.name;$('messages').innerHTML='';try{const msgs=await api('/messages?a='+me.id+'&b='+u.id);msgs.forEach(m=>linkMessage({...m,sender:m.sender||m.name}));}catch(e){$('status').textContent=e.message}}
+$('closeChat').onclick=()=>{$('conversation').style.display='none';peer=null};
+async function send(){
+ if(!peer)return;try{const text=$('message').value.trim();if(!text)return;
+ const sent=await api('/messages',{method:'POST',body:JSON.stringify({from:me.id,to:peer.id,text,name:me.name})});
+ sent.forEach(linkMessage);$('message').value='';
+ }catch(e){$('status').textContent=e.message}
+}
+$('send').onclick=send;$('message').addEventListener('keydown',e=>{if(e.key==='Enter')send()});
+socket.on('newMessage',m=>{if(peer&&((m.from_user===me.id&&m.to_user===peer.id)||(m.from_user===peer.id&&m.to_user===me.id))){if(m.from_user!==me.id)linkMessage(m)}});
+socket.on('connect',()=>{if(me)socket.emit('identify',me.id)});
+$('logout').onclick=()=>{me=null;peer=null;sessionStorage.removeItem(userKey);$('app').style.display='none';$('login').style.display='block'};
+const saved=sessionStorage.getItem(userKey);
+if(saved){try{me=JSON.parse(saved);$('name').value=me.name;enter()}catch{}}
+</script></body></html>
